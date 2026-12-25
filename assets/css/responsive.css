@@ -1,0 +1,76 @@
+/* ==========================================================================
+   Dynamic Portfolio — Responsive Stylesheet (Mobile-First)
+   ========================================================================== */
+
+@media (max-width: 991.98px) {
+  .section-padding {
+    padding: 4rem 0;
+  }
+
+  .hero-section {
+    padding: 3.75rem 0 3.5rem;
+  }
+
+  .hero-image-frame {
+    max-width: 300px;
+    margin-top: 2rem;
+  }
+
+  .site-navbar .navbar-collapse {
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border-color);
+    margin-top: 0.75rem;
+  }
+
+  .site-navbar .nav-cta-wrap {
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border-subtle);
+  }
+}
+
+@media (max-width: 767.98px) {
+  .section-padding {
+    padding: 3.25rem 0;
+  }
+
+  .section-header {
+    margin-bottom: 2.25rem;
+  }
+
+  .hero-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .hero-actions .btn {
+    width: 100%;
+    text-align: center;
+  }
+
+  .timeline-list {
+    padding-left: 1.35rem;
+  }
+
+  .timeline-dot {
+    left: -1.82rem;
+  }
+
+  .page-header-banner {
+    padding: 2.75rem 0 2.25rem;
+  }
+}
+
+@media (max-width: 575.98px) {
+  .hero-section {
+    padding: 2.75rem 0 2.75rem;
+  }
+
+  .hero-image-frame {
+    max-width: 240px;
+  }
+
+  .clean-card {
+    border-radius: 0.625rem;
+  }
+}

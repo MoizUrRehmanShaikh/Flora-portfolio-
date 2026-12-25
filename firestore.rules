@@ -1,0 +1,375 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures for a
+// Dynamic Personal Portfolio Website with a single-admin Dashboard:
+//
+// Collection: settings
+// Document ID: 'profile' | 'hero' | 'about' | 'social' | 'seo' | 'website'
+// Access: Public read for valid IDs; Admin-only write.
+// Fields: Map of setting fields (1..30 keys), optional createdAt/updatedAt timestamps.
+//
+// Collection: projects
+// Document ID: auto-generated or custom project ID
+// Access: Public read only when published == true; Admin read/write all.
+// Fields:
+//   - title: string (required, 1..120)
+//   - description: string (required, 1..3000)
+//   - category: string (required, 0..60)
+//   - imageUrl: string (required, 0..500)
+//   - technologies: list (required, size <= 25)
+//   - githubUrl: string (required, 0..500)
+//   - liveUrl: string (required, 0..500)
+//   - featured: bool (required)
+//   - published: bool (required)
+//   - displayOrder: number (required)
+//   - createdAt: timestamp (required, immutable after create, == request.time on create)
+//   - updatedAt: timestamp (required, == request.time on create & update)
+//
+// Collection: skills
+// Document ID: auto-generated skill ID
+// Access: Public read; Admin-only write.
+// Fields:
+//   - name: string (required, 1..80)
+//   - category: string (required, 1..60)
+//   - skillType: string (required, 'technical' | 'professional')
+//   - proficiency: number (required, 0..100)
+//   - iconClass: string (required, 0..60)
+//   - displayOrder: number (required)
+//   - createdAt: timestamp (required, immutable after create, == request.time on create)
+//   - updatedAt: timestamp (required, == request.time on create & update)
+//
+// Collection: education
+// Document ID: auto-generated education ID
+// Access: Public read; Admin-only write.
+// Fields:
+//   - institution: string (required, 1..150)
+//   - degree: string (required, 1..150)
+//   - fieldOfStudy: string (required, 0..150)
+//   - startYear: string (required, 1..20)
+//   - endYear: string (required, 0..20)
+//   - isCurrent: bool (required)
+//   - description: string (required, 0..1500)
+//   - displayOrder: number (required)
+//   - createdAt: timestamp (required, immutable after create, == request.time on create)
+//   - updatedAt: timestamp (required, == request.time on create & update)
+//
+// Collection: experience
+// Document ID: auto-generated experience ID
+// Access: Public read; Admin-only write.
+// Fields:
+//   - company: string (required, 1..150)
+//   - jobTitle: string (required, 1..150)
+//   - location: string (required, 0..120)
+//   - employmentType: string (required, 0..50)
+//   - startDate: string (required, 1..30)
+//   - endDate: string (required, 0..30)
+//   - isCurrent: bool (required)
+//   - description: string (required, 1..3000)
+//   - displayOrder: number (required)
+//   - createdAt: timestamp (required, immutable after create, == request.time on create)
+//   - updatedAt: timestamp (required, == request.time on create & update)
+//
+// Collection: messages
+// Document ID: auto-generated message ID
+// Access: Public create (contact form); Admin-only read, update (read/updatedAt only), delete.
+// Fields:
+//   - name: string (required, trimmed 2..100, immutable)
+//   - email: string (required, 5..150, valid email regex, immutable)
+//   - subject: string (required, trimmed 2..200, immutable)
+//   - message: string (required, trimmed 10..5000, immutable)
+//   - read: bool (required, must be false on create; admin can toggle on update)
+//   - createdAt: timestamp (required, == request.time on create, immutable)
+//   - updatedAt: timestamp (optional on admin update, == request.time when present)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is authenticated via Firebase Auth
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Single-admin UID allowlist.
+    // IMPORTANT: Replace 'REPLACE_WITH_ADMIN_UID' with your actual Firebase Auth
+    // Admin user's UID from the Firebase Console (Authentication -> Users).
+    function isAdmin() {
+      return isSignedIn() && request.auth.uid in ['REPLACE_WITH_ADMIN_UID'];
+    }
+
+    // Validate that a map/document contains exact required and allowed keys
+    function hasExactFields(data, fields) {
+      return data.keys().hasAll(fields) && data.keys().hasOnly(fields);
+    }
+
+    // Validate that request.resource.data contains all required fields
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that request.resource.data contains only allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate string type and inclusive byte/character length bounds
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validate string type with non-whitespace minimum length and max size
+    function isValidTrimmedString(val, minLen, maxLen) {
+      return val is string &&
+             val.trim().size() >= minLen &&
+             val.size() >= minLen &&
+             val.size() <= maxLen;
+    }
+
+    // Validate basic email format and length bounds
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() >= 5 &&
+             email.size() <= 150 &&
+             email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
+    }
+
+    // Ensure immutable fields have not changed during an update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Enforce server timestamp on creation
+    function isValidCreatedAtOnCreate(data) {
+      return data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    // Enforce immutable createdAt timestamp on update
+    function isValidCreatedAtOnUpdate(data) {
+      return data.createdAt is timestamp && data.createdAt == resource.data.createdAt;
+    }
+
+    // Enforce server timestamp on updatedAt
+    function isValidUpdatedAt(data) {
+      return data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidSettingId(settingId) {
+      return settingId in ['profile', 'hero', 'about', 'social', 'seo', 'website'];
+    }
+
+    function isValidSettings(data) {
+      return data is map &&
+             data.keys().size() >= 1 &&
+             data.keys().size() <= 30 &&
+             (!('createdAt' in data) || data.createdAt is timestamp) &&
+             (!('updatedAt' in data) || data.updatedAt is timestamp) &&
+             (!('title' in data) || isValidString(data.title, 0, 200)) &&
+             (!('subtitle' in data) || isValidString(data.subtitle, 0, 300)) &&
+             (!('description' in data) || isValidString(data.description, 0, 5000)) &&
+             (!('bio' in data) || isValidString(data.bio, 0, 5000)) &&
+             (!('email' in data) || isValidString(data.email, 0, 150)) &&
+             (!('siteName' in data) || isValidString(data.siteName, 0, 120));
+    }
+
+    function isValidProject(data) {
+      return hasExactFields(data, [
+               'title', 'description', 'category', 'imageUrl', 'technologies',
+               'githubUrl', 'liveUrl', 'featured', 'published', 'displayOrder',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidString(data.title, 1, 120) &&
+             isValidString(data.description, 1, 3000) &&
+             isValidString(data.category, 0, 60) &&
+             isValidString(data.imageUrl, 0, 500) &&
+             data.technologies is list &&
+             data.technologies.size() <= 25 &&
+             isValidString(data.githubUrl, 0, 500) &&
+             isValidString(data.liveUrl, 0, 500) &&
+             data.featured is bool &&
+             data.published is bool &&
+             data.displayOrder is number &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidSkill(data) {
+      return hasExactFields(data, [
+               'name', 'category', 'skillType', 'proficiency', 'iconClass',
+               'displayOrder', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidString(data.name, 1, 80) &&
+             isValidString(data.category, 1, 60) &&
+             data.skillType is string &&
+             data.skillType in ['technical', 'professional'] &&
+             data.proficiency is number &&
+             data.proficiency >= 0 &&
+             data.proficiency <= 100 &&
+             isValidString(data.iconClass, 0, 60) &&
+             data.displayOrder is number &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidEducation(data) {
+      return hasExactFields(data, [
+               'institution', 'degree', 'fieldOfStudy', 'startYear', 'endYear',
+               'isCurrent', 'description', 'displayOrder', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidString(data.institution, 1, 150) &&
+             isValidString(data.degree, 1, 150) &&
+             isValidString(data.fieldOfStudy, 0, 150) &&
+             isValidString(data.startYear, 1, 20) &&
+             isValidString(data.endYear, 0, 20) &&
+             data.isCurrent is bool &&
+             isValidString(data.description, 0, 1500) &&
+             data.displayOrder is number &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidExperience(data) {
+      return hasExactFields(data, [
+               'company', 'jobTitle', 'location', 'employmentType', 'startDate',
+               'endDate', 'isCurrent', 'description', 'displayOrder',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidString(data.company, 1, 150) &&
+             isValidString(data.jobTitle, 1, 150) &&
+             isValidString(data.location, 0, 120) &&
+             isValidString(data.employmentType, 0, 50) &&
+             isValidString(data.startDate, 1, 30) &&
+             isValidString(data.endDate, 0, 30) &&
+             data.isCurrent is bool &&
+             isValidString(data.description, 1, 3000) &&
+             data.displayOrder is number &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidMessageContent(data) {
+      return isValidTrimmedString(data.name, 2, 100) &&
+             isValidEmail(data.email) &&
+             isValidTrimmedString(data.subject, 2, 200) &&
+             isValidTrimmedString(data.message, 10, 5000) &&
+             data.read is bool &&
+             data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Site settings documents (restricted to known document IDs)
+    match /settings/{settingId} {
+      allow read: if isValidSettingId(settingId);
+      allow create: if isAdmin() &&
+                       isValidSettingId(settingId) &&
+                       isValidSettings(request.resource.data);
+      allow update: if isAdmin() &&
+                       isValidSettingId(settingId) &&
+                       isValidSettings(request.resource.data) &&
+                       (!('createdAt' in resource.data) ||
+                        (('createdAt' in request.resource.data) &&
+                         request.resource.data.createdAt == resource.data.createdAt));
+      allow delete: if isAdmin() && isValidSettingId(settingId);
+    }
+
+    // Portfolio projects (public can read published projects only; admin has full access)
+    match /projects/{projectId} {
+      allow read: if isAdmin() || resource.data.published == true;
+      allow create: if isAdmin() &&
+                       isValidProject(request.resource.data) &&
+                       isValidCreatedAtOnCreate(request.resource.data) &&
+                       isValidUpdatedAt(request.resource.data);
+      allow update: if isAdmin() &&
+                       isValidProject(request.resource.data) &&
+                       isValidCreatedAtOnUpdate(request.resource.data) &&
+                       isValidUpdatedAt(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Portfolio skills (public read; admin-only write)
+    match /skills/{skillId} {
+      allow read: if true;
+      allow create: if isAdmin() &&
+                       isValidSkill(request.resource.data) &&
+                       isValidCreatedAtOnCreate(request.resource.data) &&
+                       isValidUpdatedAt(request.resource.data);
+      allow update: if isAdmin() &&
+                       isValidSkill(request.resource.data) &&
+                       isValidCreatedAtOnUpdate(request.resource.data) &&
+                       isValidUpdatedAt(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Education entries (public read; admin-only write)
+    match /education/{eduId} {
+      allow read: if true;
+      allow create: if isAdmin() &&
+                       isValidEducation(request.resource.data) &&
+                       isValidCreatedAtOnCreate(request.resource.data) &&
+                       isValidUpdatedAt(request.resource.data);
+      allow update: if isAdmin() &&
+                       isValidEducation(request.resource.data) &&
+                       isValidCreatedAtOnUpdate(request.resource.data) &&
+                       isValidUpdatedAt(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Work experience entries (public read; admin-only write)
+    match /experience/{expId} {
+      allow read: if true;
+      allow create: if isAdmin() &&
+                       isValidExperience(request.resource.data) &&
+                       isValidCreatedAtOnCreate(request.resource.data) &&
+                       isValidUpdatedAt(request.resource.data);
+      allow update: if isAdmin() &&
+                       isValidExperience(request.resource.data) &&
+                       isValidCreatedAtOnUpdate(request.resource.data) &&
+                       isValidUpdatedAt(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // Contact form messages (public create with strict validation; admin-only read/update/delete)
+    match /messages/{messageId} {
+      allow read: if isAdmin();
+      allow create: if hasExactFields(request.resource.data, [
+                         'name', 'email', 'subject', 'message', 'read', 'createdAt'
+                       ]) &&
+                       isValidMessageContent(request.resource.data) &&
+                       request.resource.data.read == false &&
+                       isValidCreatedAtOnCreate(request.resource.data);
+      allow update: if isAdmin() &&
+                       hasRequiredFields([
+                         'name', 'email', 'subject', 'message', 'read', 'createdAt'
+                       ]) &&
+                       hasOnlyAllowedFields([
+                         'name', 'email', 'subject', 'message', 'read', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMessageContent(request.resource.data) &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'updatedAt']) &&
+                       areImmutableFieldsUnchanged(['name', 'email', 'subject', 'message', 'createdAt']) &&
+                       (!('updatedAt' in request.resource.data) ||
+                        isValidUpdatedAt(request.resource.data));
+      allow delete: if isAdmin();
+    }
+
+    // Default deny fallback for all other collections and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

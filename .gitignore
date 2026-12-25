@@ -1,0 +1,23 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Dependencies & Build
+node_modules/
+dist/
+.vercel/
+
+# Environment & Local Secrets
+.env
+.env.local
+.env.*.local
+*.local.js
+
+# Firebase debug & emulator logs
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+.firebase/
